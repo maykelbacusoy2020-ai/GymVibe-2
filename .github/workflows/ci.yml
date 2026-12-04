@@ -1,0 +1,46 @@
+name: Integración continua
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  verify:
+    name: Verificar GymVibe Stock
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: gymvibe-stock
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: gymvibe-stock/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.76.8
+      - run: supabase start
+      - name: Probar en Supabase local
+        run: |
+          set +x
+          node --import tsx tests/prepare-supabase.ts
+          npm run test:e2e
+        env:
+          E2E_SUPABASE: 'true'
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: gymvibe-stock/playwright-report/
+          retention-days: 7
