@@ -4,6 +4,7 @@ services:
     runtime: node
     plan: free
     branch: main
+    rootDir: gymvibe-stock
     autoDeployTrigger: checksPass
     buildCommand: npm ci --include=dev && npm run build -w backend
     startCommand: npm run start -w backend
@@ -25,6 +26,7 @@ services:
     name: gymvibe-stock-web
     runtime: static
     branch: main
+    rootDir: gymvibe-stock
     autoDeployTrigger: checksPass
     buildCommand: npm ci --include=dev && npm run build -w frontend
     staticPublishPath: ./frontend/dist
