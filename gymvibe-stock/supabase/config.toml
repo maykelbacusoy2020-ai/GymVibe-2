@@ -1,0 +1,14 @@
+project_id = "gymvibe-stock"
+[api]
+port = 54321
+[db]
+port = 54322
+major_version = 17
+[db.seed]
+enabled = false
+[auth]
+site_url = "http://localhost:5173"
+additional_redirect_urls = ["http://localhost:5173/restablecer"]
+enable_signup = false
+[storage]
+file_size_limit = "5MiB"

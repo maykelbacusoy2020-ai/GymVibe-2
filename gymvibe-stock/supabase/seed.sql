@@ -1,0 +1,1 @@
+-- El esquema instala los roles y la configuración inicial. Aquí no se cargan datos comerciales.
