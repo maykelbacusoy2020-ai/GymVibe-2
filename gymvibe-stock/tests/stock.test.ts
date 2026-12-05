@@ -59,8 +59,10 @@ test('el acceso público usa operaciones auditadas y conserva las restricciones 
   await db.transaction(async tx=>{
     await tx.exec('set local role anon');
     await tx.query('select public.gv_public_read()');
-    const claim=await tx.query<{actor: string | null}>("select nullif(current_setting('request.jwt.claim.sub',true),'') actor");
-    assert.equal(claim.rows[0]?.actor,null);
+    const context=await tx.query<{actor: string | null; public_access: string | null}>(`select
+      nullif(current_setting('request.jwt.claim.sub',true),'') actor,
+      nullif(current_setting('gymvibe.public_access',true),'') public_access`);
+    assert.deepEqual(context.rows[0],{actor:null,public_access:null});
   });
 });
 test('edición, movimientos y visibilidad de inventario tras reabrir PostgreSQL',async ()=>{
