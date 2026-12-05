@@ -1,7 +1,7 @@
 import { StrictMode, useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import { Activity, Box, ChartNoAxesCombined, LayoutGrid, LogOut, Plus, Receipt, Settings as SettingsIcon, Tag, Wallet, Zap } from 'lucide-react';
+import { Activity, Box, ChartNoAxesCombined, LayoutGrid, LogIn, LogOut, Plus, Receipt, Settings as SettingsIcon, Tag, Wallet, Zap } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -45,7 +45,7 @@ function AuthView({ mode, ready }: { mode:'login' | 'recover' | 'reset'; ready: 
         const {error}=await supabase.auth.updateUser({password:values.password ?? ''});
         if(error) throw error;
         await supabase.auth.signOut();
-        navigate('/ingresar',{ replace:true });
+        navigate('/cuenta',{ replace:true });
       } else {
         const {error}=await supabase.auth.signInWithPassword({email:values.email ?? '',password:values.password ?? ''});
         if(error) throw error;
@@ -65,18 +65,22 @@ function AuthView({ mode, ready }: { mode:'login' | 'recover' | 'reset'; ready: 
           {message && <p role="status" className="form-info">{message}</p>}{error && <p role="alert" className="error wide">{error}</p>}
           <Button primary type="submit" className="wide" disabled={isSubmitting}>{isSubmitting?'Procesando…':mode==='login'?'Entrar':mode==='recover'?'Enviar enlace':'Guardar contraseña'}</Button>
         </div></form>}
-    <footer><NavLink className="text-button" to={mode==='login'?'/recuperar':'/ingresar'}>{mode==='login'?'Olvidé mi contraseña':'Volver a iniciar sesión'}</NavLink></footer>
+    <footer className="actions">
+      <NavLink className="text-button" to={mode==='login'?'/recuperar':'/cuenta'}>{mode==='login'?'Olvidé mi contraseña':'Volver a iniciar sesión'}</NavLink>
+      <NavLink className="text-button" to="/">Entrar sin cuenta</NavLink>
+    </footer>
     </section></div>;
 }
 
-function Workspace({ session }: { session:Session }) {
+function Workspace({ session }: { session:Session | null }) {
   const [data,setData]=useState<Snapshot>();
   const [error,setError]=useState('');
   const [loading,setLoading]=useState(true);
   const [modal,setModal]=useState<Modal>();
   const [toast,setToast]=useState('');
   const location=useLocation();
-  const token=session.access_token;
+  const navigate=useNavigate();
+  const token=session?.access_token;
   const snapshot=useCallback(async (signal?:AbortSignal)=>{
     const next=await request<Snapshot>(token,'snapshot');
     if(!signal?.aborted) { setData(next); setError(''); }
@@ -91,7 +95,13 @@ function Workspace({ session }: { session:Session }) {
     const timer=window.setTimeout(()=>setToast(''),4500);
     return ()=>window.clearTimeout(timer);
   },[toast]);
-  const signOut=()=> void supabase?.auth.signOut().then(({error})=>{ if(error)setToast('No se pudo cerrar sesión. Intenta otra vez.'); });
+  const signOut=()=> void supabase?.auth.signOut().then(({error})=>{
+    if(error)setToast('No se pudo cerrar sesión. Intenta otra vez.');
+    else navigate('/',{replace:true});
+  });
+  const accountButton=session
+    ? <Button icon={LogOut} onClick={signOut}>Cerrar sesión</Button>
+    : <Button icon={LogIn} onClick={()=>navigate('/cuenta')}>Iniciar sesión</Button>;
   const refresh=async()=>{try{await snapshot();}catch(failure){setError(failure instanceof Error ? failure.message : 'No se pudo actualizar.');}};
   const save=async(endpoint:string,payload:unknown,operation:string)=>{
     await request(token,endpoint,payload,operation);
@@ -101,7 +111,7 @@ function Workspace({ session }: { session:Session }) {
   };
   if(!data) return <div className="centered"><section className="panel login"><div className="fields">
     <p className={error?'error wide':'loading wide'} role={error?'alert':'status'}>{error || (loading?'Cargando inventario…':'No hay inventario disponible.')}</p>
-    {error && <Button onClick={()=>void refresh()}>Reintentar</Button>}<Button onClick={signOut}>Cerrar sesión</Button></div></section></div>;
+    {error && <Button onClick={()=>void refresh()}>Reintentar</Button>}{accountButton}</div></section></div>;
   const admin=data.profile.role==='admin';
   const allowed=sections.filter(section=>(!section.admin || admin) && (!section.collection || admin || data.profile.can_collect));
   const section=allowed.find(section=>section.path===location.pathname);
@@ -114,7 +124,7 @@ function Workspace({ session }: { session:Session }) {
       <nav aria-label="Navegación">{allowed.map(({path,title,icon:Icon})=><NavLink key={path} end to={path}><Icon aria-hidden="true" />{title}</NavLink>)}</nav>
       <NavLink to="/perfil" className="sidebar-foot"><span className="avatar">{data.profile.name.slice(0,1).toUpperCase()}</span><div>{data.profile.name}<small>Gestión de tienda</small></div></NavLink>
     </aside>
-    <main id="contenido"><header className="topbar"><span id="crumb">{section.title}</span><div className="actions"><span id="today">{longDate()}</span><Button icon={LogOut} onClick={signOut}>Cerrar sesión</Button></div></header>
+    <main id="contenido"><header className="topbar"><span id="crumb">{section.title}</span><div className="actions"><span id="today">{longDate()}</span>{accountButton}</div></header>
       <div className="content"><header className="page-head"><div><h1>{section.title}</h1><p>{section.description}</p></div>
         <div className="actions">
           {admin && ['/', '/ventas','/movimientos'].includes(section.path) && <Button icon={Plus} onClick={()=>setModal({type:'product'})}>Agregar producto</Button>}
@@ -148,8 +158,9 @@ function App() {
   return <Routes>
     <Route path="/restablecer" element={<AuthView key="reset" mode="reset" ready={Boolean(recovery && session)} />} />
     <Route path="/recuperar" element={session?<Navigate to="/" replace />:<AuthView key="recover" mode="recover" ready />} />
-    <Route path="/ingresar" element={session?<Navigate to="/" replace />:<AuthView key="login" mode="login" ready />} />
-    <Route path="*" element={session?<Workspace key={session.user.id} session={session} />:<Navigate to="/ingresar" replace />} />
+    <Route path="/ingresar" element={<Navigate to="/" replace />} />
+    <Route path="/cuenta" element={session?<Navigate to="/" replace />:<AuthView key="login" mode="login" ready />} />
+    <Route path="*" element={<Workspace key={session?.user.id ?? 'public'} session={session} />} />
   </Routes>;
 }
 
