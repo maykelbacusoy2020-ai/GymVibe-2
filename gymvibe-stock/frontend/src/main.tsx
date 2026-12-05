@@ -117,7 +117,7 @@ function Workspace({ session }: { session:Session }) {
     <main id="contenido"><header className="topbar"><span id="crumb">{section.title}</span><div className="actions"><span id="today">{longDate()}</span><Button icon={LogOut} onClick={signOut}>Cerrar sesión</Button></div></header>
       <div className="content"><header className="page-head"><div><h1>{section.title}</h1><p>{section.description}</p></div>
         <div className="actions">
-          {admin && ['/', '/inventario','/ventas','/movimientos'].includes(section.path) && <Button icon={Plus} onClick={()=>setModal({type:'product'})}>Agregar producto</Button>}
+          {admin && ['/', '/ventas','/movimientos'].includes(section.path) && <Button icon={Plus} onClick={()=>setModal({type:'product'})}>Agregar producto</Button>}
           {['/','/inventario','/ventas','/movimientos'].includes(section.path) && <Button primary icon={Receipt} onClick={offerSale}>Registrar venta</Button>}
           {admin && section.path==='/promociones' && <Button primary icon={Plus} onClick={()=>setModal({type:'promotion'})}>Crear promoción</Button>}
           {admin && section.path==='/deudas' && <><Button icon={Plus} onClick={()=>setModal({type:'debt'})}>Registrar deuda</Button><Button primary icon={Receipt} onClick={()=>setModal({type:'purchase'})}>Registrar compra fiada</Button></>}

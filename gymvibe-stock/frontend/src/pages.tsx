@@ -94,7 +94,9 @@ export function Inventory({ data, open }: PageProps) {
   const filtered = data.products.filter(p => [p.name,p.category,p.sku,p.brand,p.barcode ?? ''].some(text => text.toLowerCase().includes(search.trim().toLowerCase())) &&
     (!category || p.category === category) && (stock === 'inactive' ? !p.active : p.active && (!stock || (stock==='low' ? low(p) : stock==='zero' ? p.stock===0 : p.stock>p.minimum))))
     .sort((a,b) => sort === 'name' ? a.name.localeCompare(b.name,'es') : sort === 'price' ? (a.price ?? 0)-(b.price ?? 0) : (Number(a.stock===0)*2+Number(low(a)))-(Number(b.stock===0)*2+Number(low(b))) || a.name.localeCompare(b.name,'es'));
-  const tools = <div className="filters"><Input label="Buscar producto o código" type="search" value={search} onChange={setSearch} />
+  const tools = <div className="filters">
+    {admin && <Button primary icon={Plus} onClick={()=>open({ type:'product' })}>Agregar producto</Button>}
+    <Input label="Buscar producto o código" type="search" value={search} onChange={setSearch} />
     <Select label="Categoría" value={category} onChange={setCategory} options={[all('Todas las categorías'),...Array.from(new Set(data.products.map(p=>p.category))).sort().map((c):[string,string]=>[c,c])]} />
     <Select label="Estado del stock" value={stock} onChange={setStock} options={[all('Todo el stock'),['available','Disponible'],['low','Stock bajo o agotado'],['zero','Agotado'],...(admin ? [['inactive','Archivados'] satisfies [string,string]] : [])]} />
     <Select label="Ordenar" value={sort} onChange={setSort} options={ [['stock','Estado de stock'],['name','Nombre'],['price','Precio']] } />
@@ -104,8 +106,7 @@ export function Inventory({ data, open }: PageProps) {
   </div>;
   return <Panel title="Inventario" description={admin ? 'Costo total del inventario ' + money(inStock(assets(data))) : 'Consulta precios y existencias'} actions={tools}>
     <Table headers={['Producto','Categoría',...(admin?['Costo']:[]),'Precio',...(admin?['Utilidad por unidad']:[]),'Stock','Estado',...(admin?['Acciones']:[])]}
-      empty={<Empty title={data.products.length?'Sin coincidencias':'Agrega tu primer producto'} description={data.products.length?'Cambia la búsqueda o el filtro.':'Los productos registrados aparecerán aquí.'}
-        action={admin && !data.products.length && <Button primary icon={Plus} onClick={()=>open({ type:'product' })}>Agregar producto</Button>} />}
+      empty={<Empty title={data.products.length?'Sin coincidencias':'Agrega tu primer producto'} description={data.products.length?'Cambia la búsqueda o el filtro.':'Los productos registrados aparecerán aquí.'} />}
       rows={filtered.map(p=>({id:p.id,cells:[<div className="product-cell"><Media className="product-photo" path={p.image} alt="" /><div><Cell main={p.name} sub={p.sku} />{p.description && <span className="cell-sub">{p.description}</span>}</div></div>,
         p.category,...(admin?[money(p.cost ?? 0)]:[]),p.price===null?'Sin definir':money(p.price),...(admin?[p.price===null?'—':<Cell main={money(profitAtPrices(p.cost ?? 0,p.price).profit)} sub={profitAtPrices(p.cost ?? 0,p.price).margin} />]:[]),
         <Cell main={p.stock} sub={'Mín. '+p.minimum} />,<Badge type={p.stock===0?'zero':low(p)?'low':''}>{availability(p)}</Badge>,
