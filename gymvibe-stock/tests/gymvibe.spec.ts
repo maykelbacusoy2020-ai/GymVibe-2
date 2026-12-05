@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 
 async function login(page:Page,email='admin@example.test') {
-  await page.goto('/');
+  await page.goto('/cuenta');
   await page.getByLabel('Correo',{exact:true}).fill(email);
   await page.getByLabel('Contraseña',{exact:true}).fill('SoloPruebas-Stock-2026');
   await page.getByRole('button',{name:'Entrar',exact:true}).click();
@@ -78,10 +78,8 @@ test('inventario, edición, venta fiada, comprobante y registro de abonos',async
   await expect(debtRow).toContainText('2 abonos');
 });
 
-test('rutas privadas, rol vendedor y uso en pantalla móvil',async({page})=>{
+test('el rol vendedor se conserva al usar una cuenta y se puede volver al acceso público',async({page})=>{
   await page.setViewportSize({width:390,height:844});
-  await page.goto('/reportes');
-  await expect(page).toHaveURL(/ingresar/);
   await login(page,'vendedor@example.test');
   await expect(page).toHaveURL(/inventario/);
   await expect(page.getByRole('navigation').getByRole('link',{name:'Reportes'})).toHaveCount(0);
@@ -90,6 +88,37 @@ test('rutas privadas, rol vendedor y uso en pantalla móvil',async({page})=>{
   await expect(page).toHaveURL(/inventario/);
   const fits=await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth);
   expect(fits).toBe(true);
+  await page.getByRole('button',{name:'Cerrar sesión',exact:true}).click();
+  await expect(page.getByRole('navigation').getByRole('link',{name:'Reportes'})).toBeVisible();
+});
+
+test('un visitante entra sin cuenta y puede crear, editar y ver el inventario',async({page})=>{
+  const sku='PUBLICO-'+crypto.randomUUID().slice(0,8).toUpperCase();
+  await page.goto('/ingresar');
+  await expect(page.getByRole('heading',{name:'Resumen',exact:true})).toBeVisible();
+  await expect(page.getByLabel('Correo',{exact:true})).toHaveCount(0);
+  await page.goto('/reportes');
+  await expect(page.getByRole('heading',{level:1,name:'Reportes',exact:true})).toBeVisible();
+  await page.getByRole('navigation').getByRole('link',{name:'Inventario',exact:true}).click();
+  await page.getByRole('button',{name:'Agregar producto',exact:true}).click();
+  await expect(page.getByText('Catálogo de proveedores',{exact:true})).toBeVisible();
+  await page.getByLabel('Nombre del producto').fill('Producto público de prueba');
+  await page.getByLabel('Código / SKU').fill(sku);
+  await page.getByRole('dialog').getByLabel('Categoría',{exact:true}).fill('Pruebas');
+  await page.getByLabel('Costo unitario (USD)').fill('4');
+  await page.getByLabel('Precio de venta (USD)').fill('8');
+  if(process.env.E2E_SUPABASE==='true'){
+    await page.getByLabel('Imagen',{exact:true}).setInputFiles({name:'producto.png',mimeType:'image/png',
+      buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aXiQAAAAASUVORK5CYII=','base64')});
+  }
+  await save(page);
+  const row=page.getByRole('row').filter({hasText:sku});
+  await expect(row).toBeVisible();
+  if(process.env.E2E_SUPABASE==='true')await expect(row.locator('img')).toBeVisible();
+  await row.getByRole('button',{name:'Editar',exact:true}).click();
+  await page.getByLabel('Precio de venta (USD)').fill('10');
+  await save(page);
+  await expect(row).toContainText('$10.00');
 });
 
 test('las seis secciones de la referencia caben en escritorio y móvil',async({page},info)=>{
@@ -105,7 +134,7 @@ test('las seis secciones de la referencia caben en escritorio y móvil',async({p
     }
   }
   await page.getByRole('button',{name:'Cerrar sesión',exact:true}).click();
-  await expect(page).toHaveURL(/ingresar/);
+  await expect(page.getByRole('heading',{name:'Resumen',exact:true})).toBeVisible();
 });
 
 test('catálogo, liquidación y cancelación de separación desde los botones',async({page})=>{

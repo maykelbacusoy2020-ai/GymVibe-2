@@ -40,6 +40,29 @@ test('perfiles, RLS y separación de costos del vendedor',async ()=>{
   const seller=await read<Snapshot>(db,SELLER);
   assert.equal(seller.products.find(p=>p.id===created.id)?.cost,undefined);
 });
+test('el acceso público usa operaciones auditadas y conserva las restricciones de las tablas',async ()=>{
+  const guest=await read<Snapshot>(db,null);
+  assert.equal(guest.profile.role,'admin');
+  assert.equal(guest.profile.name,'Acceso público');
+  const operation=crypto.randomUUID();
+  const entry=product('Producto público','PUBLICO',2);
+  const created=await write(db,null,'product',entry,operation);
+  assert.deepEqual(await write(db,null,'product',entry,operation),created);
+  assert.equal((await state()).products.find(p=>p.id===created.id)?.stock,2);
+  const debt=await write(db,null,'debt',{direction:'receivable',party:'Cliente público QA',label:'Saldo de prueba',amount:12});
+  await write(db,null,'settle',{id:debt.id,method:'cash'});
+  const snapshot=await read<Snapshot>(db,null);
+  assert.equal(snapshot.debts.find(row=>row.id===debt.id)?.paid,12);
+  assert.ok(snapshot.audit.some(row=>row.actor===guest.profile.id && row.action==='settle'));
+  await assert.rejects(asUser(db,null,'select * from public.products'),/permission denied/);
+  await assert.rejects(asUser(db,null,'select public.gv_write(gen_random_uuid(), \'settings\', \'{}\')'),/permission denied/);
+  await db.transaction(async tx=>{
+    await tx.exec('set local role anon');
+    await tx.query('select public.gv_public_read()');
+    const claim=await tx.query<{actor: string | null}>("select nullif(current_setting('request.jwt.claim.sub',true),'') actor");
+    assert.equal(claim.rows[0]?.actor,null);
+  });
+});
 test('edición, movimientos y visibilidad de inventario tras reabrir PostgreSQL',async ()=>{
   const created=await write(db,ADMIN,'product',product('Creatina','CRE',4));
   await write(db,ADMIN,'product',{...product('Creatina nueva','CRE',9000),id:created.id});

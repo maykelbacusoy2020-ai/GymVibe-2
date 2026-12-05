@@ -30,17 +30,17 @@ export async function postgres(path?: string) {
   return db;
 }
 
-export async function asUser<T>(db: PGlite, actor: string, sql: string, values: unknown[] = []) {
+export async function asUser<T>(db: PGlite, actor: string | null, sql: string, values: unknown[] = []) {
   return db.transaction(async tx=>{
-    await tx.exec('set local role authenticated');
-    await tx.query("select set_config('request.jwt.claim.sub',$1,true)",[actor]);
+    await tx.exec(actor === null ? 'set local role anon' : 'set local role authenticated');
+    await tx.query("select set_config('request.jwt.claim.sub',$1,true)",[actor ?? '']);
     const result = await tx.query<{result:T}>(sql,values);
     return result.rows[0]?.result;
   });
 }
-export function write(db: PGlite, actor: string, action: string, payload: unknown, operation = crypto.randomUUID()) {
-  return asUser<{ id: string; ids:string[] }>(db,actor,'select public.gv_write($1,$2,$3) result',[operation,action,JSON.stringify(payload)]);
+export function write(db: PGlite, actor: string | null, action: string, payload: unknown, operation = crypto.randomUUID()) {
+  return asUser<{ id: string; ids:string[] }>(db,actor,actor === null ? 'select public.gv_public_write($1,$2,$3) result' : 'select public.gv_write($1,$2,$3) result',[operation,action,JSON.stringify(payload)]);
 }
-export function read<T>(db:PGlite,actor:string) {
-  return asUser<T>(db,actor,'select public.gv_read() result');
+export function read<T>(db:PGlite,actor:string | null) {
+  return asUser<T>(db,actor,actor === null ? 'select public.gv_public_read() result' : 'select public.gv_read() result');
 }
