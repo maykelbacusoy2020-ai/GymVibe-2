@@ -1,10 +1,10 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
 
 export const ADMIN = 'a0000000-0000-4000-a000-000000000001';
 export const SELLER = 'a0000000-0000-4000-a000-000000000002';
 export const UNLINKED = 'a0000000-0000-4000-a000-000000000003';
-export const migration = new URL('../supabase/migrations/20261204000100_gymvibe.sql', import.meta.url);
+const migrations = new URL('../supabase/migrations/', import.meta.url);
 
 export async function postgres(path?: string) {
   const db = new PGlite(path);
@@ -22,7 +22,9 @@ export async function postgres(path?: string) {
     alter table storage.objects enable row level security;
     create function storage.foldername(name text) returns text[] language sql immutable as $$ select string_to_array(name,'/') $$;
   `);
-  await db.exec(await readFile(migration,'utf8'));
+  for (const filename of (await readdir(migrations)).filter(name=>name.endsWith('.sql')).sort()) {
+    await db.exec(await readFile(new URL(filename,migrations),'utf8'));
+  }
   await db.query('insert into auth.users values ($1, $2), ($3, $4), ($5, $6)',[ADMIN,'admin@example.test',SELLER,'vendedor@example.test',UNLINKED,'sin-perfil@example.test']);
   await db.query("insert into public.profiles(id,name,role,can_collect) values($1,'Administración','admin',true),($2,'Vendedor','seller',false)",[ADMIN,SELLER]);
   return db;
