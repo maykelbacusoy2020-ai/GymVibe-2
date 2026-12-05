@@ -19,6 +19,7 @@ export const product = z.object({
   id: id.optional(), name: label, sku: z.string().trim().min(1).max(40), category: label,
   supplier: short, brand: short, barcode: short, description: note, image,
   price: money.nullable(), cost: money, minimum: units, stock: units.optional(),
+  catalog_sku: z.string().trim().min(1).max(40).optional(),
 });
 const productLine = z.object({ product_id: id, quantity: count });
 const customer = { party: short, contact: short, due: date.nullish(), note };
@@ -45,6 +46,11 @@ export const schemas = {
   debt: z.object({ ...customer, party: label, direction: z.enum(['receivable', 'payable']), label, amount: positive }),
   purchase: z.object({ ...customer, party: label, label: short, lines: z.array(productLine.extend({ cost: positive })).min(1).max(100) }),
   collect: z.object({ id, amount: positive, method, note }),
+  settle: z.object({ id, method, note }),
+  archive_debt: z.object({ id }),
+  reserve: z.object({ ...customer, party: label, label: short, lines: z.array(productLine).min(1).max(100) }),
+  deliver_reservation: z.object({ id }),
+  cancel_reservation: z.object({ id, note, method: method.optional(), refund_confirmed: z.boolean() }),
   expense: z.object({ label, amount: positive, incurred_on: date, note }),
   profile: z.object({ name: label }),
   user: z.object({ id, name: label, role: z.enum(['admin', 'seller']), active: z.boolean(), can_collect: z.boolean() }),
