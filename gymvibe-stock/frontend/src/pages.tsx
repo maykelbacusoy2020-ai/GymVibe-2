@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Activity, Box, ChartNoAxesCombined, LayoutGrid, Minus, Plus, Receipt, Tag, TriangleAlert, Wallet } from 'lucide-react';
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { dateKey, dateShift, debtState, low, methods, money, moment, moves, number, openDebt, promoKinds, promoState, saleProfit, saleState, sum, weekStart, type Debt, type Method, type Product, type Sale, type Snapshot } from './data';
+import { dateKey, dateShift, debtState, low, methods, money, moment, moves, number, openDebt, promoKinds, promoState, profitAtPrices, saleProfit, saleState, sum, weekStart, type Debt, type Method, type Product, type Sale, type Snapshot } from './data';
 import { type Modal } from './forms';
 import { Badge, Button, Cell, Empty, Exports, Input, Media, Panel, Select, Stat, Table } from './ui';
 import { exportTable, type ExportTable } from './export';
@@ -36,7 +36,9 @@ export function Dashboard({ data, open }: PageProps) {
   const alerts = products.filter(low).sort((a,b) => a.stock-b.stock);
   const todays = sales.filter(s => dateKey(s.created_at) === today);
   const total = sum(sales,s => s.total);
-  const paid = sum(sales.flatMap(s => s.payments),p => p.amount) + sum(data.debts.filter(d => d.direction === 'receivable' && !d.canceled).flatMap(d => d.payments),p => p.amount);
+  const reserved = new Set(data.sales.filter(s=>s.status==='reserved').map(s=>s.id));
+  const paid = sum(sales.flatMap(s => s.payments),p => p.amount) + sum(data.debts.filter(d =>
+    d.direction === 'receivable' && !d.canceled && (!d.sale_id || !reserved.has(d.sale_id))).flatMap(d => d.payments),p => p.amount);
   const gross = sum(sales,s => saleProfit(s) ?? 0);
   const points = Array.from({ length: 14 }, (_,index) => {
     const day = dateShift(today,index-13);
@@ -105,7 +107,7 @@ export function Inventory({ data, open }: PageProps) {
       empty={<Empty title={data.products.length?'Sin coincidencias':'Agrega tu primer producto'} description={data.products.length?'Cambia la búsqueda o el filtro.':'Los productos registrados aparecerán aquí.'}
         action={admin && !data.products.length && <Button primary icon={Plus} onClick={()=>open({ type:'product' })}>Agregar producto</Button>} />}
       rows={filtered.map(p=>({id:p.id,cells:[<div className="product-cell"><Media className="product-photo" path={p.image} alt="" /><div><Cell main={p.name} sub={p.sku} />{p.description && <span className="cell-sub">{p.description}</span>}</div></div>,
-        p.category,...(admin?[money(p.cost ?? 0)]:[]),p.price===null?'Sin definir':money(p.price),...(admin?[p.price===null?'—':money(p.price-(p.cost ?? 0))]:[]),
+        p.category,...(admin?[money(p.cost ?? 0)]:[]),p.price===null?'Sin definir':money(p.price),...(admin?[p.price===null?'—':<Cell main={money(profitAtPrices(p.cost ?? 0,p.price).profit)} sub={profitAtPrices(p.cost ?? 0,p.price).margin} />]:[]),
         <Cell main={p.stock} sub={'Mín. '+p.minimum} />,<Badge type={p.stock===0?'zero':low(p)?'low':''}>{availability(p)}</Badge>,
         ...(admin?[<div className="actions"><Button onClick={()=>open({type:'product',product:p})}>Editar</Button>{p.active && <Button onClick={()=>open({type:'movement',product:p})}>Ajustar stock</Button>}
           <Button onClick={()=>open({type:'archive',product:p})}>{p.active?'Archivar':'Reactivar'}</Button></div>]:[])]}))} />
@@ -114,7 +116,8 @@ export function Inventory({ data, open }: PageProps) {
 
 function saleExport(list: Sale[]): ExportTable {
   return {title:'Ventas GymVibe',headers:['Fecha','Producto o combo','Estado','Total USD','Costo USD','Utilidad bruta USD','Método','Cliente','Saldo USD'],
-    rows:list.map(s=>[moment(s.created_at),s.label,saleState(s),s.total,s.cost ?? '',saleProfit(s) ?? '',methods[s.method],s.party ?? '',s.balance])};
+    rows:list.filter(s=>s.status!=='reserved' && s.status!=='reservation_canceled')
+      .map(s=>[moment(s.created_at),s.label,saleState(s),s.total,s.cost ?? '',saleProfit(s) ?? '',methods[s.method],s.party ?? '',s.balance])};
 }
 function receipt(s: Sale, store: string): ExportTable {
   return { title: store + ' - Comprobante de venta ' + s.id.slice(0,8), headers:['Concepto','Detalle','USD'],
@@ -131,22 +134,43 @@ export function Sales({ data, open, notify }: PageProps) {
   const monthly = data.sales.filter(s => !month || dateKey(s.created_at).startsWith(month));
   const stats = confirmed(monthly);
   const records = monthly.filter(s => (!day || dateKey(s.created_at)===day) && (!status || saleState(s)===status));
+  const canReserve = data.products.some(p=>p.active && p.stock>0 && p.price!==null && p.price>0);
+  const saleDebts = new Map(data.debts.map(d=>[d.id,d]));
   return <><div className="stats sales-month-stats">
     <Stat title="Ventas del mes" value={money(sum(stats,s=>s.total))} note={stats.length+' ventas vigentes'} icon={Receipt} featured />
     <Stat title="Cobrado del mes" value={money(sum(stats,s=>s.total-s.balance))} note="De las ventas registradas en el mes" icon={Wallet} />
-    <Stat title="Pendiente de cobro" value={money(sum(stats,s=>s.balance))} icon={TriangleAlert} />
+    <Stat title="Pendiente de cobro" value={money(sum(monthly.filter(s=>s.status==='confirmed'||s.status==='reserved'),s=>s.balance))} icon={TriangleAlert} />
     {admin && <Stat title="Costo de lo vendido" value={money(sum(stats,s=>s.cost ?? 0))} note="Incluye regalos y envío registrado" icon={Box} />}
   </div><Panel title="Ventas" description="Registros de la tienda" actions={<div className="filters"><div className="sale-status-controls" aria-label="Estado de cobro">
-    {[['Pagada','Pagadas'],['Pendiente','Pendientes de cobro'],['','Todas']].map(([key,label])=><Button key={key} className="sale-status" aria-pressed={status===key} onClick={()=>setStatus(key)}>{label}</Button>)}</div>
+    {[['Pagada','Pagadas'],['Pendiente','Pendientes de cobro'],['Separada','Separados'],['','Todas']].map(([key,label])=><Button key={key} className="sale-status" aria-pressed={status===key} onClick={()=>{setStatus(key);if(key==='Separada'){setMonth('');setDay('');}}}>{label}</Button>)}</div>
+    <Button icon={Plus} onClick={()=>canReserve?open({type:'reserve'}):notify('Necesitas un producto con precio y unidades disponibles para separar.')}>Separar productos</Button>
     <Input label="Mes de ventas" type="month" value={month} onChange={value=>{setMonth(value);setDay('');}} />
     <Input label="Filtrar por fecha" type="date" value={day} onChange={value=>{setDay(value);if(value)setMonth(value.slice(0,7));}} />
     {admin && <Exports getData={()=>saleExport(records)} />}</div>}>
-      <Table headers={['Fecha','Producto o combo','Total','Saldo',...(admin?['Costo','Utilidad bruta']:[]),'Pago','Acciones']} rows={records.map(s=>({id:s.id,cells:[
-        moment(s.created_at),<Cell main={s.label} sub={s.items.map(i=>(i.gift?'Regalo · ':'')+i.quantity+' × '+i.name).join(' / ')} />,money(s.total),money(s.balance),
-        ...(admin?[money(s.cost ?? 0),money(saleProfit(s) ?? 0)]:[]),<Cell main={methods[s.method]} sub={[s.party,saleState(s),s.canceled_reason].filter(Boolean).join(' · ')} />,
-        <div className="actions"><Button onClick={()=>void exportTable(receipt(s,data.settings.store_name),'pdf').catch(()=>notify('No se pudo generar el comprobante.'))}>Comprobante</Button>
-        {s.debt_id && s.balance>0 && data.debts.some(d=>d.id===s.debt_id) && <Button onClick={()=>open({type:'collect',debt:data.debts.find(d=>d.id===s.debt_id)})}>Registrar abono</Button>}
-        {admin && s.status==='confirmed' && <><Button onClick={()=>open({type:'reverse',sale:s})}>Anular</Button><Button onClick={()=>open({type:'reverse',sale:s,returnSale:true})}>Devolver</Button></>}</div>]}))} />
+      <Table headers={['Fecha','Producto o combo','Total','Saldo',...(admin?['Costo','Utilidad bruta']:[]),'Pago','Acciones']} rows={records.map(s=>{
+        const debt = s.debt_id ? saleDebts.get(s.debt_id) : undefined;
+        return {id:s.id,cells:[
+          moment(s.created_at),<Cell main={s.label} sub={s.items.map(i=>(i.gift?'Regalo · ':'')+i.quantity+' × '+i.name).join(' / ')} />,money(s.total),money(s.balance),
+          ...(admin?[money(s.cost ?? 0),s.status==='reserved'||s.status==='reservation_canceled'?'—':money(saleProfit(s) ?? 0)]:[]),
+          <Cell main={s.status==='reserved'||s.status==='reservation_canceled'?'Separación':methods[s.method]}
+            sub={[s.party,saleState(s),s.canceled_reason,s.refund_amount && 'Devuelto '+money(s.refund_amount)].filter(Boolean).join(' · ')} />,
+          <div className="actions">
+            {s.status!=='reserved' && s.status!=='reservation_canceled' &&
+              <Button onClick={()=>void exportTable(receipt(s,data.settings.store_name),'pdf').catch(()=>notify('No se pudo generar el comprobante.'))}>Comprobante</Button>}
+            {debt && s.balance>0 && <>
+              <Button onClick={()=>open({type:'collect',debt})}>Registrar abono</Button>
+              <Button onClick={()=>open({type:'settle',debt})}>Marcar como pagado</Button>
+            </>}
+            {admin && debt && !debt.canceled && !debt.archived_at && s.status==='confirmed' && !openDebt(debt) &&
+              <Button onClick={()=>open({type:'archive_debt',debt})}>Eliminar</Button>}
+            {s.status==='reserved' && <>
+              {s.balance===0 && <Button onClick={()=>open({type:'deliver_reservation',sale:s})}>Confirmar entrega</Button>}
+              {admin && <Button onClick={()=>open({type:'cancel_reservation',sale:s})}>Cancelar separación</Button>}
+            </>}
+            {admin && s.status==='confirmed' && <><Button onClick={()=>open({type:'reverse',sale:s})}>Anular</Button><Button onClick={()=>open({type:'reverse',sale:s,returnSale:true})}>Devolver</Button></>}
+          </div>,
+        ]};
+      })} />
     </Panel></>;
 }
 
@@ -159,7 +183,9 @@ export function Debts({ data, open, notify }: PageProps) {
   const [search,setSearch] = useState('');
   const [direction,setDirection] = useState('');
   const [status,setStatus] = useState('');
-  const list = data.debts.filter(d=>(!direction || d.direction===direction) && (!status || debtState(d)===status) &&
+  const reserved = new Set(data.sales.filter(s=>s.status==='reserved').map(s=>s.id));
+  const list = data.debts.filter(d=>(!direction || d.direction===direction) &&
+    (status==='Archivadas' ? Boolean(d.archived_at) : !d.archived_at && (!status || debtState(d)===status)) &&
     [d.party,d.contact,d.label].some(v=>v.toLowerCase().includes(search.trim().toLowerCase())));
   const admin = data.profile.role==='admin';
   return <><div className="stats debt-stats"><Stat title="Por cobrar" value={money(sum(data.debts.filter(d=>d.direction==='receivable'),openDebt))} note="Saldo pendiente de clientes" icon={Wallet} featured />
@@ -167,7 +193,7 @@ export function Debts({ data, open, notify }: PageProps) {
     <Panel title="Registro de deudas" description="Consulta los saldos y el historial de abonos." actions={<div className="filters">
       <Input type="search" label="Buscar cliente o proveedor" value={search} onChange={setSearch} />
       {admin && <Select label="Tipo de deuda" value={direction} onChange={setDirection} options={[all('Todos los tipos'),['receivable','Por cobrar'],['payable','Por pagar']]} />}
-      <Select label="Estado" value={status} onChange={setStatus} options={[all('Todos los estados'),...['Pendiente','Pago parcial','Pagado','Vencido','Anulada'].map((v):[string,string]=>[v,v])]} />
+      <Select label="Estado" value={status} onChange={setStatus} options={[all('Todos los estados'),...['Pendiente','Pago parcial','Pagado','Vencido','Anulada','Archivadas'].map((v):[string,string]=>[v,v])]} />
       {admin && <Exports getData={()=>debtsExport(list)} />}</div>}>
       <Table headers={['Persona o proveedor','Tipo','Monto original','Abonado','Saldo','Vence','Acciones']} rows={list.map(d=>({id:d.id,cells:[
         <Cell main={d.party} sub={[d.label,d.contact].filter(Boolean).join(' · ')} />,<Cell main={<Badge type="neutral">{d.direction==='payable'?'Por pagar':'Por cobrar'}</Badge>} sub={moment(d.created_at)} />,
@@ -177,7 +203,10 @@ export function Debts({ data, open, notify }: PageProps) {
             ['Referencia',p.id],['Fecha',moment(p.created_at)],['Persona o proveedor',d.party],['Método',methods[p.method]],['Monto USD',p.amount],['Observaciones',p.note ?? '']
           ]},'pdf').catch(()=>notify('No se pudo generar el comprobante.'))}>Comprobante</button></li>)}</ul></details> : money(d.paid),money(openDebt(d)),
         <Cell main={d.due ?? '—'} sub={<Badge type={debtState(d)==='Vencido'?'zero':openDebt(d)?'low':''}>{debtState(d)}</Badge>} />,
-        openDebt(d)>0 ? <Button onClick={()=>open({type:'collect',debt:d})}>Registrar abono</Button> : '—',
+        openDebt(d)>0 ? <div className="actions"><Button onClick={()=>open({type:'collect',debt:d})}>Registrar abono</Button>
+          {d.direction==='receivable' && <Button onClick={()=>open({type:'settle',debt:d})}>Marcar como pagado</Button>}</div> :
+          admin && !d.archived_at && !d.canceled && (!d.sale_id || !reserved.has(d.sale_id))
+            ? <Button onClick={()=>open({type:'archive_debt',debt:d})}>Eliminar</Button> : '—',
       ]}))} />
     </Panel></>;
 }
@@ -288,6 +317,6 @@ export function Settings({ data,open }: PageProps) {
     </Panel>
     <Panel title="Gastos operativos" actions={<Button icon={Plus} onClick={()=>open({type:'expense'})}>Registrar gasto</Button>}><Table headers={['Fecha','Concepto','Monto','Nota']} rows={data.expenses.map(e=>({id:e.id,cells:[e.incurred_on,e.label,money(e.amount),e.note]}))} /></Panel>
     <Panel title="Historial de actividad" description="Últimas 100 operaciones registradas."><Table headers={['Fecha','Usuario','Operación','Referencia']} rows={data.audit.map(a=>({id:a.id,cells:[moment(a.created_at),a.responsible ?? a.actor,
-      ({ product:'Guardar producto', sale:'Registrar venta', reverse:'Revertir venta', collect:'Registrar abono', movement:'Ajustar stock', promotion:'Guardar promoción', purchase:'Registrar compra fiada', debt:'Registrar deuda', user:'Cambiar permisos', profile:'Editar perfil', settings:'Cambiar configuración', import:'Importar productos', catalog:'Actualizar catálogo', archive:'Cambiar estado de producto', expense:'Registrar gasto' } as Record<string,string>)[a.action] ?? a.action,a.target?.slice(0,8) ?? '—']}))} /></Panel></>}
+      ({ product:'Guardar producto', sale:'Registrar venta', reverse:'Revertir venta', collect:'Registrar abono', settle:'Marcar como pagado', archive_debt:'Archivar deuda pagada', reserve:'Separar productos', deliver_reservation:'Entregar separación', cancel_reservation:'Cancelar separación', movement:'Ajustar stock', promotion:'Guardar promoción', purchase:'Registrar compra fiada', debt:'Registrar deuda', user:'Cambiar permisos', profile:'Editar perfil', settings:'Cambiar configuración', import:'Importar productos', catalog:'Actualizar catálogo', archive:'Cambiar estado de producto', expense:'Registrar gasto' } as Record<string,string>)[a.action] ?? a.action,a.target?.slice(0,8) ?? '—']}))} /></Panel></>}
     </div>;
 }

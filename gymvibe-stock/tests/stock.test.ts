@@ -127,3 +127,79 @@ test('el catálogo es privado y el envío de una promoción queda en el costo hi
   assert.equal(saved?.cost,14.7);
   assert.equal((await read<Snapshot>(db,SELLER)).sales.find(sale=>sale.id===s.id)?.shipping_cost,undefined);
 });
+
+test('una ficha de catálogo conserva la presentación y entra con cero unidades',async ()=>{
+  await write(db,ADMIN,'catalog',{rows:[{name:'Creatina 450 g',sku:'KFIT-C450',category:'Creatina',cost:12.50}]});
+  await db.exec("update public.supplier_catalog set brand='KeepFit Fixture',retail_price=19.99,cost_200_499=12.5,cost_500_999=11.5,cost_1000_4999=10.5 where sku='KFIT-C450'");
+  const added=await write(db,ADMIN,'product',{...product('Creatina 450 g','CREA-QA',19),catalog_sku:'KFIT-C450',price:18.99,cost:11.5});
+  const saved=await state();
+  assert.equal(saved.products.find(p=>p.id===added.id)?.stock,0);
+  assert.equal(saved.products.find(p=>p.id===added.id)?.brand,'KeepFit Fixture');
+  assert.equal(saved.products.find(p=>p.id===added.id)?.price,18.99);
+  assert.equal(saved.catalog.find(p=>p.sku==='KFIT-C450')?.product_id,added.id);
+  await assert.rejects(write(db,ADMIN,'product',{...product('Creatina 450 g','OTRO-SKU'),catalog_sku:'KFIT-C450'}),/ya está registrado/);
+});
+
+test('liquidar y archivar conserva abonos sin cobrar dos veces',async ()=>{
+  const p=await write(db,ADMIN,'product',product('Liquidación','LIQ'));
+  const s=await write(db,ADMIN,'sale',sale(p.id,2,'credit'));
+  const d=(await state()).debts.find(debt=>debt.sale_id===s.id)!;
+  await assert.rejects(write(db,ADMIN,'archive_debt',{id:d.id}),/deudas pagadas/);
+  await write(db,ADMIN,'collect',{id:d.id,amount:13.5,method:'cash'});
+  const key=crypto.randomUUID();
+  const finalPayment={id:d.id,method:'transfer'};
+  assert.deepEqual(await write(db,ADMIN,'settle',finalPayment,key),await write(db,ADMIN,'settle',finalPayment,key));
+  await assert.rejects(write(db,ADMIN,'settle',finalPayment),/ya está pagada/);
+  await write(db,ADMIN,'archive_debt',{id:d.id});
+  const saved=(await state()).debts.find(debt=>debt.id===d.id)!;
+  assert.ok(saved.archived_at);
+  assert.equal(saved.paid,40);
+  assert.equal(openDebt(saved),0);
+  assert.deepEqual(saved.payments.map(payment=>payment.amount).sort((a,b)=>a-b),[13.5,26.5]);
+});
+
+test('cancelar una separación exige devolver el abono y repone stock una sola vez',async ()=>{
+  const p=await write(db,ADMIN,'product',product('Separación','SEP',3));
+  const args={party:'Cliente separado',lines:[{product_id:p.id,quantity:2}]};
+  const s=await write(db,SELLER,'reserve',args);
+  await assert.rejects(write(db,ADMIN,'reserve',args),/Stock insuficiente/);
+  const initial=await state();
+  assert.equal(initial.sales.find(sale=>sale.id===s.id)?.status,'reserved');
+  assert.equal(initial.products.find(product=>product.id===p.id)?.stock,1);
+  const d=initial.debts.find(debt=>debt.sale_id===s.id)!;
+  await write(db,ADMIN,'collect',{id:d.id,amount:5.25,method:'transfer'});
+  await assert.rejects(write(db,ADMIN,'cancel_reservation',{id:s.id,refund_confirmed:false}),/devolución del abono/);
+  assert.equal((await state()).products.find(product=>product.id===p.id)?.stock,1);
+  const operation=crypto.randomUUID();
+  const cancel={id:s.id,method:'transfer',refund_confirmed:true};
+  assert.deepEqual(await write(db,ADMIN,'cancel_reservation',cancel,operation),await write(db,ADMIN,'cancel_reservation',cancel,operation));
+  await assert.rejects(write(db,ADMIN,'cancel_reservation',cancel),/ya fue cancelada/);
+  const saved=await state();
+  assert.equal(saved.products.find(product=>product.id===p.id)?.stock,3);
+  const canceled=saved.sales.find(sale=>sale.id===s.id)!;
+  assert.equal(canceled.status,'reservation_canceled');
+  assert.equal(canceled.refund_amount,5.25);
+  assert.equal(canceled.refund_method,'transfer');
+  assert.equal(saved.movements.filter(m=>m.reference_id===s.id&&m.kind==='release').length,1);
+  const closed=saved.debts.find(debt=>debt.id===d.id)!;
+  assert.equal(openDebt(closed),0);
+  assert.equal(closed.payments[0]?.amount,5.25);
+});
+
+test('entregar requiere el saldo liquidado y no vuelve a descontar productos',async ()=>{
+  const p=await write(db,ADMIN,'product',product('Entrega','ENT',2));
+  const s=await write(db,ADMIN,'reserve',{party:'Entrega acordada',lines:[{product_id:p.id,quantity:1}]});
+  const d=(await state()).debts.find(debt=>debt.sale_id===s.id)!;
+  try {
+    await assert.rejects(write(db,ADMIN,'deliver_reservation',{id:s.id}),/Liquida el saldo/);
+    await write(db,ADMIN,'settle',{id:d.id,method:'card'});
+    await assert.rejects(write(db,ADMIN,'archive_debt',{id:d.id}),/deudas pagadas/);
+    await write(db,ADMIN,'deliver_reservation',{id:s.id});
+    const after=await state();
+    assert.equal(after.sales.find(sale=>sale.id===s.id)?.status,'confirmed');
+    assert.equal(after.products.find(product=>product.id===p.id)?.stock,1);
+  } finally {
+    const current=await state();
+    assert.equal(current.movements.filter(m=>m.reference_id===s.id&&m.quantity<0).length,1);
+  }
+});

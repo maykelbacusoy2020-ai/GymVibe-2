@@ -59,7 +59,9 @@ type Action = keyof typeof schemas;
 const endpoints: Record<Action, string> = {
   product: 'products', archive: 'products/archive', movement: 'movements', sale: 'sales',
   reverse: 'sales/reversals', promotion: 'promotions', debt: 'debts', purchase: 'purchases',
-  collect: 'debts/payments', expense: 'expenses', profile: 'profile', user: 'users',
+  collect: 'debts/payments', settle: 'debts/settle', archive_debt: 'debts/archive',
+  reserve: 'reservations', deliver_reservation: 'reservations/deliver', cancel_reservation: 'reservations/cancel',
+  expense: 'expenses', profile: 'profile', user: 'users',
   settings: 'settings', import: 'products/import', catalog: 'products/catalog',
 };
 for (const action of Object.keys(endpoints) as Action[]) {

@@ -64,6 +64,18 @@ test('inventario, edición, venta fiada, comprobante y registro de abonos',async
   const excel=await sheet;
   expect(excel.suggestedFilename()).toMatch(/\.xlsx$/);
   expect((await readFile(await excel.path())).subarray(0,2).toString()).toBe('PK');
+
+  await page.getByRole('navigation').getByRole('link',{name:'Deudas y fiados',exact:true}).click();
+  const debtRow=page.getByRole('row').filter({hasText:party});
+  await debtRow.getByRole('button',{name:'Marcar como pagado'}).click();
+  await save(page);
+  await expect(debtRow).toContainText('Pagado');
+  await debtRow.getByRole('button',{name:'Eliminar',exact:true}).click();
+  await expect(page.getByRole('dialog')).toContainText('Los abonos y el registro se conservarán');
+  await page.getByRole('button',{name:'Confirmar eliminación',exact:true}).click();
+  await expect(debtRow).toHaveCount(0);
+  await page.getByRole('combobox',{name:'Estado',exact:true}).selectOption('Archivadas');
+  await expect(debtRow).toContainText('2 abonos');
 });
 
 test('rutas privadas, rol vendedor y uso en pantalla móvil',async({page})=>{
@@ -94,4 +106,63 @@ test('las seis secciones de la referencia caben en escritorio y móvil',async({p
   }
   await page.getByRole('button',{name:'Cerrar sesión',exact:true}).click();
   await expect(page).toHaveURL(/ingresar/);
+});
+
+test('catálogo, liquidación y cancelación de separación desde los botones',async({page})=>{
+  await login(page);
+  const sku='KFIT-QA-'+crypto.randomUUID().slice(0,8).toUpperCase();
+  const name='Shaker de verificación '+sku;
+  await page.getByRole('navigation').getByRole('link',{name:'Inventario'}).click();
+  await page.getByRole('button',{name:'Importar catálogo',exact:true}).click();
+  await page.getByLabel('Archivo de catálogo').setInputFiles({
+    name:'keepfit-qa.json',mimeType:'application/json',
+    buffer:Buffer.from(JSON.stringify([{name,sku,category:'Accesorios',cost:9,supplier:'KeepFit'}])),
+  });
+  await save(page);
+  await expect(page.getByRole('dialog')).not.toBeVisible();
+
+  await page.getByRole('button',{name:'Agregar producto',exact:true}).first().click();
+  await page.getByText('Catálogo de proveedores',{exact:true}).click();
+  await page.getByRole('searchbox',{name:'Buscar en el catálogo'}).fill(sku);
+  await page.getByRole('button',{name:new RegExp(name)}).click();
+  await expect(page.getByLabel('Nombre del producto')).toHaveValue(name);
+  await expect(page.getByLabel('Costo unitario (USD)')).toHaveValue('9');
+  await page.getByLabel('Precio de venta (USD)').fill('20');
+  await expect(page.getByRole('dialog').getByRole('status')).toHaveText(/Ganancia por unidad \$11\.00.*55/);
+  await page.getByLabel('Costo unitario (USD)').fill('10');
+  await expect(page.getByRole('dialog').getByRole('status')).toHaveText(/Ganancia por unidad \$10\.00.*50/);
+  await save(page);
+  await expect(page.getByRole('dialog')).not.toBeVisible();
+  const inventoryProduct=page.getByRole('row').filter({hasText:sku});
+  await expect(inventoryProduct).toContainText('Agotado');
+  await inventoryProduct.getByRole('button',{name:'Ajustar stock'}).click();
+  await page.getByRole('dialog').getByLabel('Cantidad',{exact:true}).fill('3');
+  await save(page);
+  await expect(page.getByRole('dialog')).not.toBeVisible();
+
+  await page.getByRole('navigation').getByRole('link',{name:'Ventas',exact:true}).click();
+  await page.getByRole('button',{name:'Separar productos',exact:true}).click();
+  await page.getByRole('dialog').getByRole('combobox',{name:'Producto',exact:true}).selectOption({label:name+' · '+sku});
+  await page.getByLabel('Cantidad',{exact:true}).fill('2');
+  const client='Separación '+sku;
+  await page.getByLabel('Nombre del cliente o proveedor').fill(client);
+  await save(page);
+  await expect(page.getByRole('dialog')).not.toBeVisible();
+  await page.getByRole('button',{name:'Separados',exact:true}).click();
+  const reservation=page.getByRole('row').filter({hasText:client});
+  await expect(reservation).toContainText('$40.00');
+  await reservation.getByRole('button',{name:'Marcar como pagado'}).click();
+  await save(page);
+  await expect(reservation).toContainText('$0.00');
+  await reservation.getByRole('button',{name:'Cancelar separación'}).click();
+  await page.getByRole('button',{name:'Confirmar cancelación'}).click();
+  await expect(page.getByRole('dialog').getByRole('alert')).toContainText('Registra la devolución del abono');
+  await page.getByLabel('Confirmo que devolví el abono al cliente').check();
+  await page.getByRole('button',{name:'Confirmar cancelación'}).click();
+  await expect(reservation).toHaveCount(0);
+  await page.getByRole('button',{name:'Todas',exact:true}).click();
+  await expect(reservation).toContainText('Separación cancelada');
+  await expect(reservation).toContainText('Devuelto $40.00');
+  await page.getByRole('navigation').getByRole('link',{name:'Inventario'}).click();
+  await expect(inventoryProduct).toContainText('3Mín.');
 });
