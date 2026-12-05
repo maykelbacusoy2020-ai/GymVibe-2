@@ -35,12 +35,15 @@ client.post('/auth/v1/logout',(_req,res)=>{res.status(204).end();});
 client.post('/auth/v1/recover',(_req,res)=>{res.json({});});
 client.post('/rest/v1/rpc/:procedure',async(req,res)=>{
   const session=sessionFor(req.get('authorization'));
-  if(!session){res.status(401).json({code:'42501',message:'Sesión inválida'});return;}
+  const publicRpc=req.get('authorization')==='Bearer supabase-fixture-public-key' &&
+    ['gv_public_read','gv_public_write'].includes(req.params.procedure);
+  if(!session && !publicRpc){res.status(401).json({code:'42501',message:'Sesión inválida'});return;}
   try {
-    if(req.params.procedure==='gv_read'){res.json(await read(db,session.user.id));return;}
-    if(req.params.procedure!=='gv_write'){res.status(404).end();return;}
+    const actor=session?.user.id ?? null;
+    if(['gv_read','gv_public_read'].includes(req.params.procedure)){res.json(await read(db,actor));return;}
+    if(!['gv_write','gv_public_write'].includes(req.params.procedure)){res.status(404).end();return;}
     const {action,data,operation}=req.body;
-    res.json(await write(db,session.user.id,action,data,operation));
+    res.json(await write(db,actor,action,data,operation));
   } catch(failure) {
     const error=failure as Error & {code?:string};
     res.status(error.code==='42501'?403:400).json({code:error.code,message:error.message});

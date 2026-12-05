@@ -207,7 +207,7 @@ export function OperationForm({ modal, data, save, close }: { modal: Modal; data
       }
       if ((type === 'product' || type === 'promotion') && values.remove_image) payload.image = null;
       if (file && (type === 'product' || type === 'promotion')) {
-        if (uploaded.current?.file !== file) uploaded.current = { file, path: await uploadImage(file) };
+        if (uploaded.current?.file !== file) uploaded.current = { file, path: await uploadImage(file, data.profile.id) };
         payload.image = uploaded.current.path;
       }
       const parsed = schemas[type].parse(payload);

@@ -24,9 +24,16 @@ app.get('/health', (_req, res) => { res.json({ status: 'ok' }); });
 
 const authOptions = { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false };
 const auth = createClient(env.SUPABASE_URL, env.SUPABASE_PUBLISHABLE_KEY, { auth: authOptions });
-const authenticate: RequestHandler = async (req, res, next) => {
-  const token = req.get('Authorization')?.match(/^Bearer ([^ ]+)$/i)?.[1];
-  if (!token) { res.status(401).json({ error: 'Inicia sesión para continuar.' }); return; }
+const connectDatabase: RequestHandler = async (req, res, next) => {
+  const authorization = req.get('Authorization');
+  if (authorization === undefined) {
+    res.locals.db = auth;
+    res.locals.publicAccess = true;
+    next();
+    return;
+  }
+  const token = authorization.match(/^Bearer ([^ ]+)$/i)?.[1];
+  if (!token) { res.status(401).json({ error: 'No se pudo verificar tu sesión.' }); return; }
   const { error } = await auth.auth.getUser(token);
   if (error) {
     res.status(error.status && error.status >= 500 ? 503 : 401).json({ error: 'No se pudo verificar tu sesión.' });
@@ -42,7 +49,7 @@ app.use('/api', rateLimit({ windowMs: 60_000, limit: 150, standardHeaders: 'draf
   message: { error: 'Demasiadas solicitudes. Intenta de nuevo en un minuto.' } }), (_req, res, next) => {
   res.set('Cache-Control', 'private, no-store');
   next();
-}, authenticate);
+}, connectDatabase);
 
 class DatabaseError extends Error {
   constructor(readonly code: string, message: string) { super(message); }
@@ -50,7 +57,7 @@ class DatabaseError extends Error {
 
 app.get('/api/snapshot', async (_req, res) => {
   const db: SupabaseClient = res.locals.db;
-  const { data, error } = await db.rpc('gv_read');
+  const { data, error } = await db.rpc(res.locals.publicAccess ? 'gv_public_read' : 'gv_read');
   if (error) throw new DatabaseError(error.code, error.message);
   res.json(data);
 });
@@ -69,7 +76,7 @@ for (const action of Object.keys(endpoints) as Action[]) {
     const operation = z.uuid().parse(req.get('Idempotency-Key'));
     const payload = schemas[action].parse(req.body);
     const db: SupabaseClient = res.locals.db;
-    const { data, error } = await db.rpc('gv_write', { operation, action, data: payload });
+    const { data, error } = await db.rpc(res.locals.publicAccess ? 'gv_public_write' : 'gv_write', { operation, action, data: payload });
     if (error) throw new DatabaseError(error.code, error.message);
     res.json(data);
   });
