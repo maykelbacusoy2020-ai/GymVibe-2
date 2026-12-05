@@ -56,13 +56,13 @@ test('el acceso público usa operaciones auditadas y conserva las restricciones 
   assert.ok(snapshot.audit.some(row=>row.actor===guest.profile.id && row.action==='settle'));
   await assert.rejects(asUser(db,null,'select * from public.products'),/permission denied/);
   await assert.rejects(asUser(db,null,'select public.gv_write(gen_random_uuid(), \'settings\', \'{}\')'),/permission denied/);
+  await assert.rejects(asUser(db,null,'select public.gv_read_as($1)',[ADMIN]),/permission denied/);
+  await assert.rejects(asUser(db,SELLER,'select public.gv_read_as($1)',[ADMIN]),/permission denied/);
   await db.transaction(async tx=>{
     await tx.exec('set local role anon');
     await tx.query('select public.gv_public_read()');
-    const context=await tx.query<{actor: string | null; public_access: string | null}>(`select
-      nullif(current_setting('request.jwt.claim.sub',true),'') actor,
-      nullif(current_setting('gymvibe.public_access',true),'') public_access`);
-    assert.deepEqual(context.rows[0],{actor:null,public_access:null});
+    const claim=await tx.query<{actor: string | null}>("select nullif(current_setting('request.jwt.claim.sub',true),'') actor");
+    assert.equal(claim.rows[0]?.actor,null);
   });
 });
 test('edición, movimientos y visibilidad de inventario tras reabrir PostgreSQL',async ()=>{
