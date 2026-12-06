@@ -3,18 +3,15 @@ import { Plus, X } from 'lucide-react';
 import { useFieldArray, useForm, type FieldPath } from 'react-hook-form';
 import { z } from 'zod';
 import { schemas } from '../../backend/src/validation';
-import { dateKey, methods, money, moves, promoKinds, promoState, productNameKey, profitAtPrices, searchText, sum, uploadImage, openDebt, type CatalogItem, type Snapshot, type Product, type Debt, type Promotion, type Sale, type Profile } from './data';
+import { dateKey, methods, money, moves, promoKinds, promoState, profitAtPrices, searchText, sum, uploadImage, openDebt, type Snapshot, type Product, type Debt, type Promotion, type Sale, type Profile } from './data';
 import { Button } from './ui';
 
-export type Modal = { type: 'product' | 'movement' | 'sale' | 'purchase' | 'debt' | 'collect' | 'promotion' | 'reverse' | 'archive' | 'expense' | 'profile' | 'user' | 'settings' | 'import' | 'catalog' | 'settle' | 'archive_debt' | 'reserve' | 'deliver_reservation' | 'cancel_reservation'; product?: Product; debt?: Debt; promotion?: Promotion; sale?: Sale; user?: Profile; remove?: boolean; returnSale?: boolean };
+export type Modal = { type: 'product' | 'movement' | 'sale' | 'purchase' | 'debt' | 'collect' | 'promotion' | 'reverse' | 'archive' | 'expense' | 'profile' | 'user' | 'settings' | 'import' | 'catalog' | 'settle' | 'archive_debt' | 'reserve' | 'deliver_reservation' | 'cancel_reservation'; product?: Product; debt?: Debt; promotion?: Promotion; sale?: Sale; user?: Profile; remove?: boolean; returnSale?: boolean; specialCombo?: boolean };
 type Entry = { product_id?: string; quantity?: number; gift?: boolean; loose?: boolean; price?: number | string; name?: string; cost?: number | string };
 type PayEntry = { method?: string; amount?: number };
 type Fields = { lines: Entry[]; payments: PayEntry[] };
 const paymentOptions = Object.entries(methods);
 const paidOptions = paymentOptions.slice(0, 3);
-const priceTiers = [
-  ['cost_200_499','USD 200–499'], ['cost_500_999','USD 500–999'], ['cost_1000_4999','USD 1.000–4.999'],
-] as const;
 const titles = { product: 'Agregar producto', movement: 'Ajustar stock', sale: 'Registrar venta', purchase: 'Registrar compra fiada', debt: 'Registrar deuda',
   collect: 'Registrar abono', promotion: 'Crear promoción', reverse: 'Anular venta', archive: 'Archivar producto', expense: 'Registrar gasto', profile: 'Editar perfil',
   user: 'Administrar usuario', settings: 'Configuración de la tienda', import: 'Importar inventario', catalog: 'Importar catálogo de proveedores',
@@ -65,7 +62,7 @@ function importRows(data: string, name: string, catalog: boolean): unknown {
 }
 
 export function OperationForm({ modal, data, save, close }: { modal: Modal; data: Snapshot; save: (endpoint: string, payload: unknown, operation: string) => Promise<void>; close: () => void }) {
-  const { type, product, promotion, debt, sale, user } = modal;
+  const { type, product, promotion, debt, sale, user, specialCombo } = modal;
   const admin = data.profile.role === 'admin';
   const available = data.products.filter(p => p.active);
   const selling = type === 'sale' || type === 'reserve';
@@ -74,18 +71,16 @@ export function OperationForm({ modal, data, save, close }: { modal: Modal; data
   const dialog = useRef<HTMLDialogElement>(null);
   const [error, setError] = useState('');
   const [file, setFile] = useState<File>();
-  const [catalogSearch, setCatalogSearch] = useState('');
-  const [catalogItem, setCatalogItem] = useState<CatalogItem>();
-  const [catalogTier, setCatalogTier] = useState<string>(priceTiers[0][0]);
+  const newProductSku = useRef<string | undefined>(undefined);
   const uploaded = useRef<{ file: File; path: string } | undefined>(undefined);
   const attempt = useRef<{ payload: string; key: string } | undefined>(undefined);
-  const { register, handleSubmit, watch, control, setValue, formState: { isSubmitting } } = useForm<Fields>({
+  const { register, handleSubmit, watch, control, formState: { isSubmitting } } = useForm<Fields>({
     defaultValues: {
       ...product, ...promotion, ...user, id: product?.id ?? debt?.id ?? sale?.id ?? promotion?.id ?? user?.id,
       name: type === 'profile' ? data.profile.name : product?.name ?? promotion?.name ?? user?.name ?? '',
       active: promotion?.active ?? user?.active ?? true, minimum: product?.minimum ?? 3, stock: product?.stock ?? 0,
       store_name: data.settings.store_name, role: user?.role ?? 'seller', amount: type === 'collect' && debt ? Math.round((debt.amount-debt.paid)*100)/100 : promotion?.amount,
-      kind: type === 'movement' ? (modal.remove ? 'out' : 'in') : type === 'reverse' ? (modal.returnSale ? 'return' : 'void') : promotion?.kind ?? 'percent',
+      kind: type === 'movement' ? (modal.remove ? 'out' : 'in') : type === 'reverse' ? (modal.returnSale ? 'return' : 'void') : promotion?.kind ?? (specialCombo ? 'combo' : 'percent'),
       starts_on: promotion?.starts_on ?? dateKey(), incurred_on: dateKey(), min_qty: promotion?.min_qty ?? 1,
       method: 'cash', direction: 'receivable', quantity: 1, discount: 0,
       product: product?.id ?? defaultProduct,
@@ -100,14 +95,6 @@ export function OperationForm({ modal, data, save, close }: { modal: Modal; data
   const selectedPrice = state.price;
   const profit = selectedCost !== '' && selectedCost != null && selectedPrice !== '' && selectedPrice != null
     ? profitAtPrices(Number(selectedCost),Number(selectedPrice)) : undefined;
-
-  const chooseCatalogItem = (item: CatalogItem) => {
-    setCatalogItem(item);
-    setCatalogTier(priceTiers[0][0]);
-    const values = { name: item.name, sku: item.sku, category: item.category, supplier: item.supplier,
-      brand: item.brand ?? '', cost: item.cost_200_499 ?? item.cost, price: item.retail_price ?? '', stock: 0 };
-    for (const [name, value] of Object.entries(values)) setValue(name as FieldPath<Fields>,value as never);
-  };
 
   useEffect(() => { dialog.current?.showModal(); }, []);
   const field = (caption: string, name: string, config: { type?: string; required?: boolean; wide?: boolean; step?: string; min?: number; placeholder?: string } = {}) => (
@@ -165,7 +152,8 @@ export function OperationForm({ modal, data, save, close }: { modal: Modal; data
   </fieldset>;
   let title = titles[type];
   if (type === 'product' && product) title = 'Editar producto';
-  if (type === 'promotion' && promotion) title = 'Editar promoción';
+  if (type === 'promotion' && specialCombo) title = 'Crear combo especial';
+  if (type === 'promotion' && promotion) title = promotion.kind === 'combo' ? 'Editar combo' : 'Editar promoción';
   if (type === 'reverse' && modal.returnSale) title = 'Registrar devolución';
   if (type === 'archive' && product && !product.active) title = 'Reactivar producto';
 
@@ -183,10 +171,6 @@ export function OperationForm({ modal, data, save, close }: { modal: Modal; data
     payload.shipping_cost = optionalNumber(values.shipping_cost);
     if (type === 'product') {
       payload.price = optionalNumber(values.price) ?? null;
-      if (catalogItem) {
-        payload.catalog_sku = catalogItem.sku;
-        payload.stock = 0;
-      }
       for (const key of ['supplier','brand','barcode','description']) payload[key] = values[key] ?? '';
     }
     if (type === 'movement') {
@@ -201,6 +185,24 @@ export function OperationForm({ modal, data, save, close }: { modal: Modal; data
     }
     if (type === 'sale') payload.payments = values.method === 'mixed' ? values.payments.map(payment => ({ ...payment, amount: Number(payment.amount) })) : [];
     try {
+      if (type === 'product' && !product) {
+        const name = String(values.name ?? '').trim();
+        const catalogItem = data.catalog.find(item => searchText(item.name) === searchText(name));
+        if (catalogItem?.product_id || data.products.some(p => p.sku === catalogItem?.sku || searchText(p.name) === searchText(name))) {
+          throw new Error('Este producto ya está registrado. Usa Editar en el inventario.');
+        }
+        Object.assign(payload, {
+          name,
+          sku: catalogItem?.sku ?? (newProductSku.current ??= 'GV-' + crypto.randomUUID().toUpperCase()),
+          catalog_sku: catalogItem?.sku,
+          category: catalogItem?.category ?? 'Sin categoría',
+          supplier: catalogItem?.supplier ?? '',
+          brand: catalogItem?.brand ?? '',
+          cost: catalogItem?.cost_200_499 ?? catalogItem?.cost ?? 0,
+          price: catalogItem?.retail_price ?? null,
+          stock: 0,
+        });
+      }
       if (type === 'import' || type === 'catalog') {
         if (!file || file.size > 400 * 1024) throw new Error('Selecciona un CSV o JSON de hasta 400 KB.');
         payload.rows = importRows(await file.text(), file.name, type === 'catalog');
@@ -222,33 +224,15 @@ export function OperationForm({ modal, data, save, close }: { modal: Modal; data
   };
   let body: ReactNode;
   switch (type) {
-    case 'product': body = <>{!product && <details className="supplier-catalog wide"><summary>Catálogo de proveedores</summary>
-      <div className="supplier-content"><label>Buscar en el catálogo<input type="search" value={catalogSearch} onChange={event=>setCatalogSearch(event.target.value)} /></label>
-      {!data.catalog.length && <p className="hint">Importa un catálogo desde Inventario para rellenar la ficha de un producto.</p>}
-      <ul>{data.catalog.filter(item=>searchText([item.name,item.brand,item.sku,item.category,item.supplier].join(' ')).includes(searchText(catalogSearch.trim()))).map(item=>{
-        const exists = Boolean(item.product_id) || data.products.some(p=>p.sku===item.sku || productNameKey(p.name)===productNameKey(item.name));
-        return <li key={item.sku}><button type="button" disabled={exists} onClick={()=>chooseCatalogItem(item)}>
-          <span><strong>{item.name}</strong><small>{[item.supplier,item.brand || item.category,exists ? 'Ya registrado' : item.sku].filter(Boolean).join(' · ')}</small></span>
-          {item.retail_price == null ? money(item.cost) : 'PVP ' + money(item.retail_price)}
-        </button></li>;
-      })}</ul></div></details>}
-      {catalogItem?.cost_200_499 != null && <div className="wide credit-fields">
-        <p className="hint wide">{catalogItem.name} · PVP sugerido {catalogItem.retail_price == null ? '—' : money(catalogItem.retail_price)}. Precios con IVA incluido.</p>
-        <label className="wide">Tramo mayorista<select value={catalogTier} onChange={event=>{
-          const tier = priceTiers.find(([key])=>key===event.target.value);
-          setCatalogTier(event.target.value);
-          if (tier) setValue('cost' as FieldPath<Fields>,catalogItem[tier[0]] as never);
-        }}>
-          {priceTiers.map(([key,label])=><option key={key} value={key} disabled={catalogItem[key]==null}>{label} · {catalogItem[key]==null?'—':money(catalogItem[key])}</option>)}
-          <option value="quote">USD 5.000 o más · Consultar</option>
-        </select></label>
-        {catalogTier==='quote' && <p className="hint wide">Ingresa en Costo unitario el precio que te cotice KeepFit.</p>}
-      </div>}
+    case 'product': body = !product ? <>
+      <label className="wide">Nombre del producto<input {...register('name' as FieldPath<Fields>)} list="catalog-product-names" maxLength={100} required /></label>
+      <datalist id="catalog-product-names">{data.catalog.filter(item => !item.product_id && !data.products.some(p => p.sku === item.sku))
+        .map(item => <option key={item.sku} value={item.name} />)}</datalist>
+    </> : <>
       {field('Nombre del producto','name',{ required:true,wide:true })}{field('Código / SKU','sku',{ required:true })}{field('Categoría','category',{ required:true })}
       {decimal('Costo unitario (USD)','cost')}{decimal('Precio de venta (USD)','price',false)}
       {profit && <p className="total wide" role="status">Ganancia por unidad {money(profit.profit)} · Margen {profit.margin}</p>}
-      {!product && (catalogItem ? <p className="hint wide">Stock inicial: 0. Registra las unidades al recibir una compra.</p> : integer('Stock inicial','stock',0))}
-      {integer('Stock mínimo','minimum',0)}{field('Marca','brand')}{field('Código de barras','barcode')}{field('Proveedor','supplier')}{note('Descripción','description')}{image()}{product?.image && check('Quitar imagen actual','remove_image')}</>; break;
+      {integer('Stock mínimo','minimum',0)}{field('Marca','brand')}{field('Código de barras','barcode')}{field('Proveedor','supplier')}{note('Descripción','description')}{image()}{product.image && check('Quitar imagen actual','remove_image')}</>; break;
     case 'movement': body = <>{select('Producto','product',productOptions,true)}{select('Tipo de ajuste','kind',Object.entries(moves).filter(([key]) => ['in','out','adjust','return','loss','damage'].includes(key)))}
       {state.kind === 'adjust' ? field('Cantidad con signo','quantity',{ type:'number',step:'1',required:true }) : integer('Cantidad','quantity')}
       <p className="total wide">Stock actual {available.find(p => p.id === state.product)?.stock ?? 0} ud.</p>{note('Motivo')}</>; break;
@@ -278,7 +262,7 @@ export function OperationForm({ modal, data, save, close }: { modal: Modal; data
     case 'debt': body = <>{select('Tipo de deuda','direction',[['receivable','Por cobrar'],['payable','Por pagar']])}{decimal('Monto (USD)','amount')}{customer(state.direction === 'payable',true)}{field('Concepto','label',{ required:true,wide:true })}{note()}</>; break;
     case 'collect': body = <><p className="total wide">{debt?.party} · Saldo {money((debt?.amount ?? 0)-(debt?.paid ?? 0))}</p>{decimal('Monto del abono (USD)','amount')}{select('Forma de pago','method',paidOptions)}{note()}</>; break;
     case 'promotion': body = <>{field('Nombre','name',{ required:true,wide:true })}{note('Descripción','description')}
-      {select('Tipo de promoción','kind',Object.entries(promoKinds))}{decimal(state.kind === 'combo' ? 'Precio del combo (USD)' : state.kind === 'fixed' ? 'Descuento (USD)' : 'Descuento (%)','amount')}
+      {!specialCombo && select('Tipo de promoción','kind',Object.entries(promoKinds))}{decimal(state.kind === 'combo' ? 'Precio del combo (USD)' : state.kind === 'fixed' ? 'Descuento (USD)' : 'Descuento (%)','amount')}
       {state.kind === 'quantity' && integer('Cantidad mínima','min_qty')}{dayField('Inicio','starts_on',true)}{dayField('Fin','ends_on')}
       {order}{decimal('Envío que paga la tienda (USD)','shipping_cost',false)}{image()}{promotion?.image && check('Quitar imagen actual','remove_image')}{check('Promoción habilitada','active')}</>; break;
     case 'reverse': body = <><p className="total wide">{sale?.label} · {money(sale?.total ?? 0)}. Se devolverán al inventario todas las unidades de la venta.</p>

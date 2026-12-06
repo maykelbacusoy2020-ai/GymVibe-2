@@ -216,22 +216,27 @@ export function Promotions({ data, open }: PageProps) {
   const [status,setStatus] = useState('');
   const admin = data.profile.role==='admin';
   const filtered = data.promotions.filter(p=>!status || promoState(p)===status);
+  const combos = filtered.filter(p=>p.kind==='combo');
+  const offers = filtered.filter(p=>p.kind!=='combo');
+  const card = (p: Snapshot['promotions'][number]) => {
+    const items=p.items.map(i=>({ ...i, product:data.products.find(product=>product.id===i.product_id) }));
+    const cost=sum(items,i=>(i.product?.cost ?? 0)*i.quantity)+(p.shipping_cost ?? 0);
+    return <article className="panel promo-card" key={p.id}><div className="promo-art"><Media path={p.image} fallback="/gymvibe.webp" alt="" /></div>
+      <div className="promo-content"><header><h2>{p.name}</h2><span className="promo-price">{['percent','quantity'].includes(p.kind)?p.amount+' %':money(p.amount)}</span></header>
+        <p className="promo-status"><Badge type={promoState(p)==='Activa'?'':'neutral'}>{promoState(p)}</Badge> · {promoKinds[p.kind]}</p><p className="hint">{p.description}</p>
+        <ul className="promo-breakdown">{items.map(i=><li key={i.product_id}>{i.product?.name ?? 'Producto archivado'} <span>{i.quantity} ud.</span></li>)}</ul>
+        {admin && Boolean(p.shipping_cost) && <p className="hint">Envío que paga la tienda {money(p.shipping_cost ?? 0)}</p>}
+        {admin && p.kind==='combo' && <div className="promo-metrics"><div><small>Costo estimado</small><strong>{money(cost)}</strong></div><div><small>Utilidad estimada</small><strong>{money(p.amount-cost)}</strong></div></div>}
+        <p className="hint">{p.starts_on}{p.ends_on?' · '+p.ends_on:''}{p.kind==='quantity'?' · Desde '+p.min_qty+' unidades':''}</p>
+        <div className="actions promo-actions">{admin && <Button onClick={()=>open({type:'promotion',promotion:p})}>{p.kind==='combo'?'Editar combo':'Editar promoción'}</Button>}</div>
+      </div></article>;
+  };
   return <div className="stack"><div className="filters"><Select label="Estado de la promoción" value={status} onChange={setStatus}
     options={[all('Todas las promociones'),...['Activa','Programada','Vencida','Desactivada'].map((v):[string,string]=>[v,v])]} /></div>
-    {filtered.length===0 ? <Panel title="Promociones"><Empty icon={Tag} title="Sin promociones para mostrar" description="Las ofertas registradas aparecerán aquí." /></Panel> : <div className="promo-grid">
-      {filtered.map(p=>{
-        const items=p.items.map(i=>({ ...i, product:data.products.find(product=>product.id===i.product_id) }));
-        const cost=sum(items,i=>(i.product?.cost ?? 0)*i.quantity)+(p.shipping_cost ?? 0);
-        return <article className="panel promo-card" key={p.id}><div className="promo-art"><Media path={p.image} fallback="/gymvibe.webp" alt="" /></div>
-          <div className="promo-content"><header><h2>{p.name}</h2><span className="promo-price">{['percent','quantity'].includes(p.kind)?p.amount+' %':money(p.amount)}</span></header>
-            <p className="promo-status"><Badge type={promoState(p)==='Activa'?'':'neutral'}>{promoState(p)}</Badge> · {promoKinds[p.kind]}</p><p className="hint">{p.description}</p>
-            <ul className="promo-breakdown">{items.map(i=><li key={i.product_id}>{i.product?.name ?? 'Producto archivado'} <span>{i.quantity} ud.</span></li>)}</ul>
-            {admin && Boolean(p.shipping_cost) && <p className="hint">Envío que paga la tienda {money(p.shipping_cost ?? 0)}</p>}
-            {admin && p.kind==='combo' && <div className="promo-metrics"><div><small>Costo estimado</small><strong>{money(cost)}</strong></div><div><small>Utilidad estimada</small><strong>{money(p.amount-cost)}</strong></div></div>}
-            <p className="hint">{p.starts_on}{p.ends_on?' · '+p.ends_on:''}{p.kind==='quantity'?' · Desde '+p.min_qty+' unidades':''}</p>
-            <div className="actions promo-actions">{admin && <Button onClick={()=>open({type:'promotion',promotion:p})}>Editar promoción</Button>}</div>
-          </div></article>;
-      })}</div>}
+    <Panel title="Combos especiales" actions={admin && <Button primary icon={Plus} onClick={()=>open({type:'promotion',specialCombo:true})}>Crear combo especial</Button>}>
+      {combos.length ? <div className="promo-grid">{combos.map(card)}</div> : <Empty icon={Tag} title="Sin combos para mostrar" />}
+    </Panel>
+    {offers.length ? <div className="promo-grid">{offers.map(card)}</div> : <Panel title="Promociones"><Empty icon={Tag} title="Sin promociones para mostrar" description="Las ofertas registradas aparecerán aquí." /></Panel>}
   </div>;
 }
 
