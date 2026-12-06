@@ -12,9 +12,9 @@ type PayEntry = { method?: string; amount?: number };
 type Fields = { lines: Entry[]; payments: PayEntry[] };
 const paymentOptions = Object.entries(methods);
 const paidOptions = paymentOptions.slice(0, 3);
-const priceTiers = [
-  ['cost_200_499','USD 200–499'], ['cost_500_999','USD 500–999'], ['cost_1000_4999','USD 1.000–4.999'],
-] as const;
+const wholesaleQuote = 'USD 5.000 o más · Consultar';
+const requiresWholesaleQuote = (item: CatalogItem) =>
+  item.cost_200_499 != null || item.cost_500_999 != null || item.cost_1000_4999 != null;
 const titles = { product: 'Agregar producto', movement: 'Ajustar stock', sale: 'Registrar venta', purchase: 'Registrar compra fiada', debt: 'Registrar deuda',
   collect: 'Registrar abono', promotion: 'Crear promoción', reverse: 'Anular venta', archive: 'Archivar producto', expense: 'Registrar gasto', profile: 'Editar perfil',
   user: 'Administrar usuario', settings: 'Configuración de la tienda', import: 'Importar inventario', catalog: 'Importar catálogo de proveedores',
@@ -76,7 +76,6 @@ export function OperationForm({ modal, data, save, close }: { modal: Modal; data
   const [file, setFile] = useState<File>();
   const [catalogSearch, setCatalogSearch] = useState('');
   const [catalogItem, setCatalogItem] = useState<CatalogItem>();
-  const [catalogTier, setCatalogTier] = useState<string>(priceTiers[0][0]);
   const uploaded = useRef<{ file: File; path: string } | undefined>(undefined);
   const attempt = useRef<{ payload: string; key: string } | undefined>(undefined);
   const { register, handleSubmit, watch, control, setValue, formState: { isSubmitting } } = useForm<Fields>({
@@ -103,9 +102,8 @@ export function OperationForm({ modal, data, save, close }: { modal: Modal; data
 
   const chooseCatalogItem = (item: CatalogItem) => {
     setCatalogItem(item);
-    setCatalogTier(priceTiers[0][0]);
     const values = { name: item.name, sku: item.sku, category: item.category, supplier: item.supplier,
-      brand: item.brand ?? '', cost: item.cost_200_499 ?? item.cost, price: item.retail_price ?? '', stock: 0 };
+      brand: item.brand ?? '', cost: requiresWholesaleQuote(item) ? '' : item.cost, price: item.retail_price ?? '', stock: 0 };
     for (const [name, value] of Object.entries(values)) setValue(name as FieldPath<Fields>,value as never);
   };
 
@@ -228,22 +226,17 @@ export function OperationForm({ modal, data, save, close }: { modal: Modal; data
       {!data.catalog.length && <p className="hint">Importa un catálogo desde Inventario para rellenar la ficha de un producto.</p>}
       <ul>{data.catalog.filter(item=>searchText([item.name,item.brand,item.sku,item.category,item.supplier].join(' ')).includes(searchText(catalogSearch.trim()))).map(item=>{
         const exists = Boolean(item.product_id) || data.products.some(p=>p.sku===item.sku || productNameKey(p.name)===productNameKey(item.name));
+        const priceLabel = item.retail_price != null ? 'PVP ' + money(item.retail_price)
+          : requiresWholesaleQuote(item) ? wholesaleQuote : money(item.cost);
         return <li key={item.sku}><button type="button" disabled={exists} onClick={()=>chooseCatalogItem(item)}>
           <span><strong>{item.name}</strong><small>{[item.supplier,item.brand || item.category,exists ? 'Ya registrado' : item.sku].filter(Boolean).join(' · ')}</small></span>
-          {item.retail_price == null ? money(item.cost) : 'PVP ' + money(item.retail_price)}
+          {priceLabel}
         </button></li>;
       })}</ul></div></details>}
-      {catalogItem?.cost_200_499 != null && <div className="wide credit-fields">
+      {catalogItem && requiresWholesaleQuote(catalogItem) && <div className="wide credit-fields">
         <p className="hint wide">{catalogItem.name} · PVP sugerido {catalogItem.retail_price == null ? '—' : money(catalogItem.retail_price)}. Precios con IVA incluido.</p>
-        <label className="wide">Tramo mayorista<select value={catalogTier} onChange={event=>{
-          const tier = priceTiers.find(([key])=>key===event.target.value);
-          setCatalogTier(event.target.value);
-          if (tier) setValue('cost' as FieldPath<Fields>,catalogItem[tier[0]] as never);
-        }}>
-          {priceTiers.map(([key,label])=><option key={key} value={key} disabled={catalogItem[key]==null}>{label} · {catalogItem[key]==null?'—':money(catalogItem[key])}</option>)}
-          <option value="quote">USD 5.000 o más · Consultar</option>
-        </select></label>
-        {catalogTier==='quote' && <p className="hint wide">Ingresa en Costo unitario el precio que te cotice KeepFit.</p>}
+        <p className="wide"><strong>{wholesaleQuote}</strong></p>
+        <p className="hint wide">Ingresa el costo unitario cotizado por el proveedor.</p>
       </div>}
       {field('Nombre del producto','name',{ required:true,wide:true })}{field('Código / SKU','sku',{ required:true })}{field('Categoría','category',{ required:true })}
       {decimal('Costo unitario (USD)','cost')}{decimal('Precio de venta (USD)','price',false)}
