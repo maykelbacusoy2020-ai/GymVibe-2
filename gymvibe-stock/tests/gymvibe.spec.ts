@@ -17,19 +17,22 @@ test('inventario, edición, venta fiada, comprobante y registro de abonos',async
   const name='Barra de verificación '+sku;
   await page.getByRole('navigation').getByRole('link',{name:'Inventario'}).click();
   await page.getByRole('button',{name:'Agregar producto',exact:true}).first().click();
+  await expect(page.getByRole('dialog').locator('input')).toHaveCount(1);
   await page.getByLabel('Nombre del producto').fill(name);
+  await save(page);
+  const inventoryRow=page.getByRole('row').filter({has:page.getByText(name,{exact:true})});
+  await expect(inventoryRow).toContainText('Agotado');
+  await inventoryRow.getByRole('button',{name:'Editar',exact:true}).click();
   await page.getByLabel('Código / SKU').fill(sku);
   await page.getByRole('dialog').getByLabel('Categoría',{exact:true}).fill('Barras');
   await page.getByLabel('Costo unitario (USD)').fill('2.40');
-  await page.getByLabel('Precio de venta (USD)').fill('5');
-  await page.getByLabel('Stock inicial').fill('3');
-  await save(page);
-  await expect(page.getByRole('dialog')).not.toBeVisible();
-  await expect(page.getByText(name,{exact:true})).toBeVisible();
-  await page.getByRole('row').filter({hasText:sku}).getByRole('button',{name:'Editar',exact:true}).click();
   await page.getByLabel('Precio de venta (USD)').fill('6');
   await save(page);
-  await expect(page.getByRole('row').filter({hasText:sku})).toContainText('$6.00');
+  await expect(inventoryRow).toContainText('$6.00');
+  await inventoryRow.getByRole('button',{name:'Ajustar stock',exact:true}).click();
+  await page.getByLabel('Cantidad',{exact:true}).fill('3');
+  await save(page);
+  await expect(inventoryRow).toContainText('3Mín.');
   await page.getByRole('button',{name:'Registrar venta',exact:true}).click();
   await page.getByRole('dialog').getByRole('combobox',{name:'Producto',exact:true}).selectOption({label:name+' · '+sku});
   await page.getByLabel('Cantidad',{exact:true}).fill('4');
@@ -93,7 +96,7 @@ test('el rol vendedor se conserva al usar una cuenta y se puede volver al acceso
 });
 
 test('un visitante entra sin cuenta y puede crear, editar y ver el inventario',async({page})=>{
-  const sku='PUBLICO-'+crypto.randomUUID().slice(0,8).toUpperCase();
+  const name='Producto público de prueba '+crypto.randomUUID().slice(0,8);
   await page.goto('/ingresar');
   await expect(page.getByRole('heading',{name:'Resumen',exact:true})).toBeVisible();
   await expect(page.getByLabel('Correo',{exact:true})).toHaveCount(0);
@@ -101,24 +104,21 @@ test('un visitante entra sin cuenta y puede crear, editar y ver el inventario',a
   await expect(page.getByRole('heading',{level:1,name:'Reportes',exact:true})).toBeVisible();
   await page.getByRole('navigation').getByRole('link',{name:'Inventario',exact:true}).click();
   await page.getByRole('button',{name:'Agregar producto',exact:true}).click();
-  await expect(page.getByText('Catálogo de proveedores',{exact:true})).toBeVisible();
-  await page.getByLabel('Nombre del producto').fill('Producto público de prueba');
-  await page.getByLabel('Código / SKU').fill(sku);
+  await page.getByLabel('Nombre del producto').fill(name);
+  await save(page);
+  const row=page.getByRole('row').filter({hasText:name});
+  await expect(row).toContainText(/GV-[A-F0-9-]+.*Sin definir/);
+  await row.getByRole('button',{name:'Editar',exact:true}).click();
   await page.getByRole('dialog').getByLabel('Categoría',{exact:true}).fill('Pruebas');
   await page.getByLabel('Costo unitario (USD)').fill('4');
-  await page.getByLabel('Precio de venta (USD)').fill('8');
+  await page.getByLabel('Precio de venta (USD)').fill('10');
   if(process.env.E2E_SUPABASE==='true'){
     await page.getByLabel('Imagen',{exact:true}).setInputFiles({name:'producto.png',mimeType:'image/png',
       buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aXiQAAAAASUVORK5CYII=','base64')});
   }
   await save(page);
-  const row=page.getByRole('row').filter({hasText:sku});
-  await expect(row).toBeVisible();
-  if(process.env.E2E_SUPABASE==='true')await expect(row.locator('img')).toBeVisible();
-  await row.getByRole('button',{name:'Editar',exact:true}).click();
-  await page.getByLabel('Precio de venta (USD)').fill('10');
-  await save(page);
   await expect(row).toContainText('$10.00');
+  if(process.env.E2E_SUPABASE==='true')await expect(row.locator('img')).toBeVisible();
 });
 
 test('las seis secciones de la referencia caben en escritorio y móvil',async({page},info)=>{
@@ -137,7 +137,7 @@ test('las seis secciones de la referencia caben en escritorio y móvil',async({p
   await expect(page.getByRole('heading',{name:'Resumen',exact:true})).toBeVisible();
 });
 
-test('catálogo, liquidación y cancelación de separación desde los botones',async({page})=>{
+test('catálogo, combo especial y cancelación de separación desde los botones',async({page})=>{
   await login(page);
   const sku='KFIT-QA-'+crypto.randomUUID().slice(0,8).toUpperCase();
   const name='Shaker de verificación '+sku;
@@ -151,10 +151,12 @@ test('catálogo, liquidación y cancelación de separación desde los botones',a
   await expect(page.getByRole('dialog')).not.toBeVisible();
 
   await page.getByRole('button',{name:'Agregar producto',exact:true}).first().click();
-  await page.getByText('Catálogo de proveedores',{exact:true}).click();
-  await page.getByRole('searchbox',{name:'Buscar en el catálogo'}).fill(sku);
-  await page.getByRole('button',{name:new RegExp(name)}).click();
-  await expect(page.getByLabel('Nombre del producto')).toHaveValue(name);
+  await expect(page.locator(`#catalog-product-names option[value="${name}"]`)).toHaveCount(1);
+  await page.getByLabel('Nombre del producto').fill(name);
+  await save(page);
+  const inventoryProduct=page.getByRole('row').filter({hasText:sku});
+  await expect(inventoryProduct).toContainText('Agotado');
+  await inventoryProduct.getByRole('button',{name:'Editar',exact:true}).click();
   await expect(page.getByLabel('Costo unitario (USD)')).toHaveValue('9');
   await page.getByLabel('Precio de venta (USD)').fill('20');
   await expect(page.getByRole('dialog').getByRole('status')).toHaveText(/Ganancia por unidad \$11\.00.*55/);
@@ -162,14 +164,35 @@ test('catálogo, liquidación y cancelación de separación desde los botones',a
   await expect(page.getByRole('dialog').getByRole('status')).toHaveText(/Ganancia por unidad \$10\.00.*50/);
   await save(page);
   await expect(page.getByRole('dialog')).not.toBeVisible();
-  const inventoryProduct=page.getByRole('row').filter({hasText:sku});
-  await expect(inventoryProduct).toContainText('Agotado');
   await inventoryProduct.getByRole('button',{name:'Ajustar stock'}).click();
   await page.getByRole('dialog').getByLabel('Cantidad',{exact:true}).fill('3');
   await save(page);
   await expect(page.getByRole('dialog')).not.toBeVisible();
 
+  await page.getByRole('navigation').getByRole('link',{name:'Promociones',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Combos especiales',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Crear combo especial',exact:true}).click();
+  const combo=page.getByRole('dialog',{name:'Crear combo especial',exact:true});
+  const comboName='Combo especial '+sku;
+  await combo.getByLabel('Nombre',{exact:true}).fill(comboName);
+  await combo.getByLabel('Precio del combo (USD)',{exact:true}).fill('30');
+  await combo.getByRole('button',{name:'Añadir producto',exact:true}).click();
+  await combo.getByRole('combobox',{name:'Producto',exact:true}).selectOption({label:name+' · '+sku});
+  await combo.getByLabel('Cantidad',{exact:true}).fill('2');
+  await save(page);
+  await expect(page.getByRole('heading',{name:comboName,exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Editar combo',exact:true}).click();
+  await expect(page.getByLabel('Precio del combo (USD)')).toHaveValue('30');
+  await page.getByRole('dialog').getByRole('button',{name:'Cancelar',exact:true}).click();
   await page.getByRole('navigation').getByRole('link',{name:'Ventas',exact:true}).click();
+  await page.getByRole('button',{name:'Registrar venta',exact:true}).click();
+  const sale=page.getByRole('dialog',{name:'Registrar venta',exact:true});
+  await sale.getByRole('combobox',{name:'Producto',exact:true}).selectOption({label:name+' · '+sku});
+  await sale.getByLabel('Cantidad',{exact:true}).fill('2');
+  await sale.getByRole('combobox',{name:'Promoción',exact:true}).selectOption({label:comboName});
+  await expect(sale.getByRole('status')).toContainText('Total estimado $30.00');
+  await sale.getByRole('button',{name:'Cancelar',exact:true}).click();
+
   await page.getByRole('button',{name:'Separar productos',exact:true}).click();
   await page.getByRole('dialog').getByRole('combobox',{name:'Producto',exact:true}).selectOption({label:name+' · '+sku});
   await page.getByLabel('Cantidad',{exact:true}).fill('2');
